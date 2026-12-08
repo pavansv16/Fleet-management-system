@@ -1,0 +1,58 @@
+# Fleet Management System - its own compose file, its own network (fleet-net).
+# Nothing here is published to the host. Only the shared nginx (proxy/) is public.
+# Run from the fleet repo root:  docker compose -f docker-compose.fleet.yml up -d --build
+name: fleet
+
+services:
+  fleet-mongo:
+    image: mongo:7
+    container_name: fleet-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_DATABASE: fleet
+    volumes:
+      - fleet-mongo-data:/data/db
+    networks:
+      - fleet-net
+
+  fleet-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: fleet-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: "5000"
+      NODE_ENV: production
+      # Local mongo in this app's own network - overrides any Atlas URI in .env
+      MONGODB_URI: mongodb://fleet-mongo:27017/fleet
+    expose:
+      - "5000"
+    depends_on:
+      - fleet-mongo
+    networks:
+      - fleet-net
+
+  fleet-frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:3001/api}
+    container_name: fleet-frontend
+    restart: unless-stopped
+    expose:
+      - "5173"
+    depends_on:
+      - fleet-backend
+    networks:
+      - fleet-net
+
+volumes:
+  fleet-mongo-data:
+
+networks:
+  fleet-net:
+    name: fleet-net
