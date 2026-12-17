@@ -1,0 +1,4 @@
+{
+  "name": "fleet-management-system",
+  "spa_fallback": "/index.html"
+}
