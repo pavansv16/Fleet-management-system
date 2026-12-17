@@ -1,28 +1,39 @@
 import mongoose from 'mongoose';
-import dns from 'dns';
 
-// Set reliable public DNS servers to resolve MongoDB SRV records
-try {
-  dns.setServers(['8.8.8.8', '8.8.4.4', '1.1.1.1']);
-} catch (e) {
-  // Ignore if unsupported
-}
+// Cache the connection promise so warm Lambda invocations reuse the
+// existing MongoDB connection instead of reconnecting on every request.
+let connectionPromise = null;
 
 export const connectDB = async () => {
   if (!process.env.MONGODB_URI) {
     throw new Error('MONGODB_URI is not defined in environment variables.');
   }
 
-  try {
-    await mongoose.connect(process.env.MONGODB_URI, {
-      dbName: 'fleet_management',
-    });
-
-    console.log('MongoDB connected successfully');
-  } catch (error) {
-    // No fallback: the only database is the Atlas URI from the environment.
-    // Never hardcode database credentials or cluster addresses in source code.
-    console.error('MongoDB connection failed:', error.message);
-    process.exit(1);
+  // Already connected — reuse it.
+  if (mongoose.connection.readyState === 1) {
+    return mongoose.connection;
   }
+
+  if (!connectionPromise) {
+    connectionPromise = mongoose
+      .connect(process.env.MONGODB_URI, {
+        dbName: 'fleet_management',
+        // Fail fast with a clear error instead of hanging until the
+        // Lambda timeout if Atlas is unreachable.
+        serverSelectionTimeoutMS: 10000,
+      })
+      .then(() => {
+        console.log('MongoDB connected successfully');
+        return mongoose.connection;
+      })
+      .catch((error) => {
+        // Reset so the next invocation can retry, then throw.
+        // Never process.exit() in Lambda — it kills the environment.
+        connectionPromise = null;
+        console.error('MongoDB connection failed:', error.message);
+        throw error;
+      });
+  }
+
+  return connectionPromise;
 };
